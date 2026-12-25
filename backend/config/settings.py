@@ -146,6 +146,9 @@ class Settings(BaseSettings):
     # Hourly sweep that marks schools whose paid term ended as expired.
     # Off on the test backend, which shares the live database.
     SCHOOL_EXPIRY_SWEEP: bool = Field(default=True)
+    # A few tiny reads a day so the free Supabase project isn't paused for inactivity
+    # (see services/supabase_keep_alive.py). Turn off on a paid Supabase plan.
+    SUPABASE_KEEP_ALIVE: bool = Field(default=True)
 
     # Webhook
     MAIN_API_WEBHOOK_SECRET: str = Field(default="supersecretwebhook")
