@@ -72,6 +72,10 @@ async def startup_event():
     if settings.SCHOOL_EXPIRY_SWEEP:
         from services.institution_service import expiry_loop
         app.state.school_expiry = asyncio.create_task(expiry_loop())
+    # Regular tiny reads so the free Supabase project doesn't pause and break sign-in
+    if settings.SUPABASE_KEEP_ALIVE and settings.SUPABASE_URL and settings.SUPABASE_SERVICE_KEY:
+        from services.supabase_keep_alive import keep_alive_loop
+        app.state.supabase_keep_alive = asyncio.create_task(keep_alive_loop())
 
 
 @app.on_event("shutdown")
