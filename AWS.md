@@ -9,7 +9,7 @@ region the account's organisation allows. The Azure subscription was disabled (r
 | API | Docker container `api` on the server | Image from ECR `luminaiq-backend`, background jobs run inside it |
 | Database | Docker container `postgres` (pgvector, Postgres 16) on the server, data in `/opt/luminaiq/pgdata` | Nightly `pg_dump` to `s3://luminaiq-backups-524554316555/nightly/` (01:45 IST, kept 14 days) |
 | Website + HTTPS | Docker container `caddy`: serves the built site from S3 `luminaiq-web-524554316555`, sends `/api/*` to the API, gets certificates itself | Names it answers for: `deploy/aws/site-hosts` |
-| Sign-in, files | Supabase `bcosfvilvwyxtrctsmez` (unchanged) | |
+| Sign-in, files | Supabase `bcosfvilvwyxtrctsmez` (unchanged) | Free plan: pauses after a quiet week, which breaks sign-in. The API reads from it every 3 hours to prevent that; if it is paused anyway, restore it in the Supabase dashboard |
 | Settings | Old Azure `BACKEND_ENV` copied to `s3://luminaiq-backups-524554316555/config/backend_env`, overrides in `deploy/aws/backend.aws.env`, secrets in SSM Parameter Store `/luminaiq/env/<NAME>` | Later keys win; `__REMOVE__` drops a key |
 
 Cost from the $100 AWS credit: about $19/month server + $3 disk + $3.60 IP + a few cents of S3 ≈ **$26/month**. AI is billed by
