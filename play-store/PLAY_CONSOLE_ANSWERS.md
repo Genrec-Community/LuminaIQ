@@ -213,7 +213,7 @@ Please tell us what's confusing or broken: support@luminaiq.fun
 ### 9c. After 14 days
 Dashboard → **Apply for access to production** and answer the questions about the test (who tested, what feedback you got, what you changed). Then create a production release the same way.
 
-**Tip:** to make automatic uploads go to closed testing instead of internal testing, set the GitHub repository variable `PLAY_TRACK` to `alpha` (Settings → Secrets and variables → Actions → Variables).
+**Tip:** pushes to `main` are released to the public automatically. To send them to the testers only, set the GitHub repository variable `PLAY_TRACK` to `testers` (Settings → Secrets and variables → Actions → Variables).
 
 ---
 
