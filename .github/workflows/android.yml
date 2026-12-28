@@ -5,11 +5,14 @@
 #   - LuminaIQ-debug.apk     installable on any phone for testing
 #   - LuminaIQ-release.apk   signed (only when the signing secrets are set)
 #   - LuminaIQ-release.aab   signed bundle to upload to Google Play
+# and releases it to the public on Google Play (the production track).
+# Manual runs go to the closed-track testers unless play_track says otherwise.
 #
 # Optional repository settings (Settings → Secrets and variables → Actions):
 #   Variables: AWS_ANDROID_API_URL (backend, default: https://luminaiq.fun/api/v1 on AWS),
 #              VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (defaults below are the
-#              project's public values, the same ones the website ships)
+#              project's public values, the same ones the website ships),
+#              PLAY_TRACK (where every build goes; "testers" pauses public releases)
 #   Secrets:   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 #              ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD  (see ANDROID.md)
 name: Android app
@@ -24,12 +27,35 @@ on:
         description: "Version shown in the Play Store (e.g. 1.0.0)"
         required: false
         default: "1.0.0"
+      play_track:
+        description: "Google Play track: testers, production, or a track name. Empty = testers"
+        required: false
+        default: ""
+      play_check_only:
+        description: "Only ask Google Play whether a public release would be accepted (builds and publishes nothing)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  play-check:
+    if: inputs.play_check_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Would Google Play accept a public release?
+        env:
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install --quiet google-auth requests
+          python3 .github/scripts/play_production_check.py
+
   build:
+    if: ${{ !inputs.play_check_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -113,22 +139,24 @@ jobs:
 
       # Straight to Google Play once the Play API key is set. Google needs the very
       # first .aab uploaded by hand in Play Console; every build after that goes up
-      # automatically. It goes to the closed testing track the testers are on
-      # (found through the Play API), so every merge to main reaches them without a
-      # manual promotion. Set the repository variable PLAY_TRACK to force a track
-      # (e.g. internal). With no closed track it falls back to internal testing.
+      # automatically. A push to main goes to production, i.e. everyone on the Play
+      # Store (testers get it too, since Play serves them the newest build). If Google
+      # refuses the public release, the build goes to the testers instead and the run
+      # is marked failed. A manual run goes to the testers: the closed testing track
+      # they are on, found through the Play API, or internal testing if there is none.
+      # The play_track input, then the repository variable PLAY_TRACK, override this.
       - name: Check Play upload key
         id: play
         env:
           PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: echo "enabled=$([ -n "$PLAY_JSON" ] && [ "$SIGNED" = "1" ] && echo 1 || echo 0)" >> "$GITHUB_OUTPUT"
 
-      - name: Pick the Play testing track
+      - name: Pick the Play track
         id: track
         if: steps.play.outputs.enabled == '1'
         env:
           PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+          PLAY_TRACK: ${{ inputs.play_track || vars.PLAY_TRACK || (github.event_name == 'push' && 'production') || 'testers' }}
         run: |
           pip install --quiet google-auth requests
           python3 - <<'PY'
@@ -136,8 +164,9 @@ jobs:
           from google.oauth2 import service_account
           from google.auth.transport.requests import Request
 
-          track = os.environ.get("PLAY_TRACK", "").strip()
-          if not track:
+          track = os.environ["PLAY_TRACK"].strip()
+          testers = ""
+          if track in ("testers", "production"):  # production needs the testers' track as its fallback
               creds = service_account.Credentials.from_service_account_info(
                   json.loads(os.environ["PLAY_JSON"]),
                   scopes=["https://www.googleapis.com/auth/androidpublisher"])
@@ -156,14 +185,18 @@ jobs:
               closed = [t["track"] for t in tracks
                         if t["track"] not in ("production", "beta", "internal") and ":" not in t["track"] and live(t)]
               closed.sort(key=lambda n: n == "alpha")  # a named closed track before the default one
-              track = closed[0] if closed else "internal"
+              testers = closed[0] if closed else "internal"
+              if track == "testers":
+                  track = testers
           print("Uploading to track:", track)
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"name={track}\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f: f.write(f"name={track}\ntesters={testers}\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f: f.write(f"### Google Play\nTrack: **{track}**\n")
           PY
 
       - name: Upload to Google Play
+        id: upload
         if: steps.play.outputs.enabled == '1'
+        continue-on-error: ${{ steps.track.outputs.name == 'production' }}
         uses: r0adkll/upload-google-play@v1.1.3
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
@@ -171,3 +204,19 @@ jobs:
           releaseFiles: out/LuminaIQ-release.aab
           track: ${{ steps.track.outputs.name }}
           status: ${{ vars.PLAY_STATUS || 'completed' }}
+
+      - name: Public release refused, send the build to the testers
+        if: steps.upload.outcome == 'failure' && steps.track.outputs.name == 'production'
+        uses: r0adkll/upload-google-play@v1.1.3
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: fun.luminaiq.app
+          releaseFiles: out/LuminaIQ-release.aab
+          track: ${{ steps.track.outputs.testers }}
+          status: completed
+
+      - name: Report the refused public release
+        if: always() && steps.upload.outcome == 'failure' && steps.track.outputs.name == 'production'
+        run: |
+          echo "::error::Google Play refused the public release. See the 'Upload to Google Play' step for the reason."
+          exit 1
